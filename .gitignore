@@ -34,3 +34,6 @@ dist/
 # misc
 .DS_Store
 .python-version
+
+images/*
+segmentacao/*

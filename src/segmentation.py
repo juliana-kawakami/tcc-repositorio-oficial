@@ -8,14 +8,16 @@ from skimage.morphology import skeletonize
 class Segmentation:
     # ---------- LINHAS: projeção axial (cinza) + region growth por PDF ----------
     @staticmethod
-    def segment_lines(gray_image, binary_image, min_h=8, k_smooth=31, peak_tau=0.05, grow_alpha=0.35):
+    def segment_lines(gray_image, binary_image, min_h=8, k_smooth=31, peak_tau=0.05, grow_alpha=0.35, max_growth=50):
         """
         - Projeção horizontal do sinal de tinta (255 - cinza)
         - Suavização 1D
         - Detecta picos > peak_tau*max
         - Cresce região para cima/baixo enquanto PDF >= grow_alpha * média local
-        (Alinha com: picos da projeção + region growth dependente de PDF). 
+        - Adiciona limite máximo de crescimento para evitar loops infinitos
         """
+        print(f"    📐 Parâmetros segment_lines: max_growth={max_growth}, grow_alpha={grow_alpha}")
+        
         ink = (255 - gray_image).astype(np.float64)
         proj = ink.sum(axis=1)
 
@@ -34,8 +36,11 @@ class Segmentation:
             if proj_s[y] >= thr_peak and proj_s[y] >= proj_s[y-1] and proj_s[y] >= proj_s[y+1]:
                 peaks.append(y)
 
+        print(f"    📍 Encontrados {len(peaks)} picos candidatos")
+
         used = np.zeros_like(proj_s, dtype=bool)
         boxes = []
+        
         for y0 in peaks:
             if used[y0]:
                 continue
@@ -43,14 +48,23 @@ class Segmentation:
             left = y0
             right = y0
             local_vals = [pdf[y0]]
+            growth_count = 0
 
-            while left - 1 >= 0:
+            # CRESCIMENTO PARA CIMA (left)
+            while left - 1 >= 0 and growth_count < max_growth:
+                growth_count += 1
                 cand = left - 1
                 if pdf[cand] < grow_alpha * (np.mean(local_vals)):
                     break
                 left = cand
                 local_vals.append(pdf[left])
-            while right + 1 < len(pdf):
+            
+            # RESET growth_count para crescimento para baixo
+            growth_count = 0
+            
+            # CRESCIMENTO PARA BAIXO (right)
+            while right + 1 < len(pdf) and growth_count < max_growth:
+                growth_count += 1
                 cand = right + 1
                 if pdf[cand] < grow_alpha * (np.mean(local_vals)):
                     break
@@ -61,6 +75,7 @@ class Segmentation:
             used[left:right+1] = True
             if (right - left + 1) >= min_h:
                 boxes.append((left, right+1))
+                print(f"      📦 Linha detectada: y=[{left}, {right+1}], altura={right+1-left}px")
 
         # funde sobreposições e ordena
         boxes.sort()
@@ -75,7 +90,9 @@ class Segmentation:
                 else:
                     merged.append(tb)
 
-        # extrai imagens de linha do BINÁRIO corrigido (coerente com paper)
+        print(f"    ✅ Segmentação final: {len(merged)} linhas detectadas")
+        
+        # extrai imagens de linha do BINÁRIO corrigido
         line_images = [binary_image[t:b, :] for (t, b) in merged]
         return line_images, merged
 
@@ -175,35 +192,62 @@ class Segmentation:
 
     # ---------- VISUAIS ----------
     @staticmethod
-    def visualize_segmentation(bin_page, lines, words_list, chars_list, save_path=None):
+    def visualize_segmentation(bin_page, lines, words_list, chars_list, save_path=None, index=None, save_image=False):
+        """
+        Visualiza a segmentação da imagem e a salva se o parâmetro `save_image` for True.
+        """
+        # Converte a imagem binária para uma imagem em 3 canais (RGB) para exibição
         result = cv2.cvtColor(bin_page, cv2.COLOR_GRAY2BGR)
-        # linhas
+        
+        # Linhas: Desenha retângulos vermelhos em torno das linhas
         for (t, b) in lines:
             cv2.rectangle(result, (0, t), (result.shape[1]-1, b), (0, 0, 255), 2)
-        # palavras
+
+        # Palavras: Desenha retângulos verdes em torno das palavras
         for li, wcoords in enumerate(words_list):
             t, b = lines[li]
             for (a, c) in wcoords:
                 cv2.rectangle(result, (a, t), (c, b), (0, 255, 0), 1)
-        # caracteres
+
+        # Caracteres: Desenha retângulos azuis em torno dos caracteres
         for li, line_chars in enumerate(chars_list):
             t, b = lines[li]
             for word_chars in line_chars:
                 for (a, c) in word_chars:
                     cv2.rectangle(result, (a, t), (c, b), (255, 0, 0), 1)
 
-        if save_path is not None:
-            os.makedirs(os.path.dirname(save_path), exist_ok=True)
-            cv2.imwrite(save_path, cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
+        # Se 'save_path' for fornecido e 'save_image' for True, salva a imagem com um nome único
+        if save_image and save_path is not None:
+            # Pega o nome base do arquivo original (sem a extensão)
+            base_name, ext = os.path.splitext(save_path)
 
-        plt.figure(figsize=(12, 8))
-        plt.imshow(cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
-        plt.title("Segmentação: Linhas (vermelho), Palavras (verde), Caracteres (azul)")
-        plt.axis("off")
-        plt.tight_layout()
-        plt.show()
-        plt.close()
+            # Se um índice for fornecido, adiciona ao nome do arquivo para evitar sobrescrever
+            if index is not None:
+                save_path = f"{base_name}_{index}{ext}"
+            else:
+                save_path = f"{base_name}{ext}"
+            
+            # Cria o diretório, caso não exista
+            os.makedirs(os.path.dirname(save_path), exist_ok=True)
+            
+            # Salva a imagem no caminho gerado
+            cv2.imwrite(save_path, cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
+            print(f"Imagem salva em: {save_path}")
+
+        # Verifica se há suporte gráfico (se não, só salva a imagem)
+        if os.environ.get('DISPLAY','') == '':  # Ambiente sem suporte gráfico
+            print("Aviso: Ambiente sem suporte gráfico, salvando imagem.")
+        else:  # Em ambientes gráficos, exibe a imagem
+            plt.figure(figsize=(12, 8))
+            plt.imshow(cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
+            plt.title("Segmentação: Linhas (vermelho), Palavras (verde), Caracteres (azul)")
+            plt.axis("off")
+            plt.tight_layout()
+            plt.show()
+            plt.close()
+
         return result
+
 
     @staticmethod
     def visualize_lines(line_images, save_path=None):
