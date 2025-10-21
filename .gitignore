@@ -38,3 +38,4 @@ dist/
 images/*
 segmentacao/*
 processed_data/*
+features/*
