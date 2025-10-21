@@ -1,162 +1,133 @@
-import cv2
 import numpy as np
 import networkx as nx
 from scipy.spatial.distance import euclidean
+from scipy.stats import entropy
+import cv2
+from skimage.morphology import skeletonize
+from collections import defaultdict
 
 class GraphKPGraph:
-    """
-    KPs por desvio angular local no CONTORNO do esqueleto.
-    Arestas: apenas entre KPs ADJACENTES dentro do MESMO contorno (stroke).
-    Peso: distância euclidiana (paper).
-    """
-
-    def __init__(self, curv_thr_deg=8.0, win=7, step=1, nms_radius=5):
-        self.graph = nx.Graph()
-        self.curv_thr = np.deg2rad(curv_thr_deg)
-        self.win = max(3, int(win))
-        self.step = max(1, int(step))
-        self.nms_r = max(1, int(nms_radius))
-
     @staticmethod
-    def _binary_255(img):
-        _, b = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY)
-        return b
-
-    @staticmethod
-    def _contours_from_skeleton(skel):
-        # esqueleto 1px -> contornos
-        b = GraphKPGraph._binary_255(skel)
-        contours, _ = cv2.findContours(b, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        return contours
-
-    @staticmethod
-    def _angle(p0, p1):
-        return np.arctan2(p1[1]-p0[1], p1[0]-p0[0])
-
-    def detect_keypoints(self, skeleton_image, return_sequences=False):
+    def extract_graph_features(image):
         """
-        Retorna:
-          - se return_sequences=True: List[List[(x,y)]] (uma sequência por contorno)
-          - caso contrário: lista achatada (compatibilidade)
+        Extrai características estruturais do grafo - VERSÃO OTIMIZADA
         """
-        seqs = []
-        contours = self._contours_from_skeleton(skeleton_image)
+        if G.number_of_nodes() < 15 or G.number_of_edges() < 10:
+            return np.zeros(15)
 
-        for cnt in contours:
-            pts = cnt[:, 0, :]  # Nx2
-            if len(pts) < (self.win + 2):
-                continue
-            pts = pts[::self.step]
-            n = len(pts)
-            half = self.win // 2
 
-            # desvio angular local
-            dev = []
-            for i in range(half, n - half):
-                a1 = self._angle(pts[i-half], pts[i])
-                a2 = self._angle(pts[i], pts[i+half])
-                d = a2 - a1
-                d = np.arctan2(np.sin(d), np.cos(d))  # [-pi, pi]
-                dev.append(abs(d))
-            dev = np.array(dev) if len(dev) else np.zeros(0)
+        if image is None or image.size == 0:
+            return np.zeros(11)  # 11 features do artigo
+        
+        try:
+            # Converter para binário se necessário
+            if len(image.shape) == 3:
+                gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            else:
+                gray = image
+            
+            # Binarização
+            _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            binary = 255 - binary  # Inverter: texto=255, fundo=0
+            
+            # Esqueletização
+            skeleton = skeletonize(binary > 0).astype(np.uint8) * 255
+            
+            # Encontrar coordenadas dos pixels do esqueleto
+            points = np.argwhere(skeleton > 0)
+            if len(points) < 2:
+                return np.zeros(11)
+            
+            # ===== CONSTRUÇÃO DO GRAFO OTIMIZADA =====
+            G = nx.Graph()
+            
+            # Mapear coordenadas para índices rapidamente
+            coord_to_idx = {}
+            for idx, (y, x) in enumerate(points):
+                G.add_node(idx, pos=(x, y))
+                coord_to_idx[(y, x)] = idx
+            
+            # Conectar apenas pixels adjacentes (4-vizinhança) de forma eficiente
+            directions = [(0, 1), (1, 0), (0, -1), (-1, 0)]  # 4-vizinhança
+            
+            for idx, (y, x) in enumerate(points):
+                for dy, dx in directions:
+                    neighbor = (y + dy, x + dx)
+                    if neighbor in coord_to_idx:
+                        neighbor_idx = coord_to_idx[neighbor]
+                        if neighbor_idx > idx:  # Evitar duplicatas
+                            dist = euclidean((x, y), (x + dx, y + dy))
+                            G.add_edge(idx, neighbor_idx, weight=dist)
+            
+            if G.number_of_nodes() < 2 or G.number_of_edges() == 0:
+                return np.zeros(11)
+            
+            # ===== EXTRAIR 11 FEATURES (CONFORME ARTIGO) =====
+            features = []
+            
+            # 1-4: CHARACTER FEATURES
+            features.append(G.number_of_nodes())      # Complexidade estrutural
+            features.append(G.number_of_edges())      # Conectividade
+            features.append(nx.density(G))           # Densidade do grafo
+            
+            # Variabilidade angular
+            angles = []
+            for u, v in G.edges():
+                x1, y1 = G.nodes[u]["pos"]
+                x2, y2 = G.nodes[v]["pos"]
+                angle = np.arctan2(y2 - y1, x2 - x1)
+                angles.append(angle)
+            features.append(np.std(angles) if angles else 0)
+            
+            # 5-8: WORD FEATURES  
+            n_components = nx.number_connected_components(G)
+            features.append(n_components)             # Número de componentes
+            
+            # Comprimento total do traço
+            total_length = sum(data['weight'] for _, _, data in G.edges(data=True))
+            features.append(total_length)
+            
+            # Regularidade do traço
+            edge_lengths = [data['weight'] for _, _, data in G.edges(data=True)]
+            features.append(np.std(edge_lengths) if edge_lengths else 0)
+            
+            # Compactidade
+            x_coords = [G.nodes[n]["pos"][0] for n in G.nodes()]
+            y_coords = [G.nodes[n]["pos"][1] for n in G.nodes()]
+            width = max(x_coords) - min(x_coords) + 1
+            height = max(y_coords) - min(y_coords) + 1
+            area = width * height
+            perimeter = total_length
+            compactness = area / (perimeter ** 2 + 1e-6)
+            features.append(compactness)
+            
+            # 9-11: LINE FEATURES
+            features.append(width / (height + 1e-6))  # Proporção
+            features.append(height)                   # Extensão vertical
+            
+            # Balanceamento horizontal
+            x_center = np.mean(x_coords)
+            horizontal_balance = np.mean([abs(x - x_center) for x in x_coords])
+            features.append(horizontal_balance)
+            
+            # Novas features
+            avg_clustering = nx.average_clustering(G)
+            diameter = nx.diameter(max(nx.connected_components(G), key=len, default=G))
+            eccentricity_mean = np.mean(list(nx.eccentricity(G).values()))
+            betweenness_mean = np.mean(list(nx.betweenness_centrality(G).values()))
 
-            # candidatos: |Δθ| >= limiar
-            cand_idx = (np.where(dev >= self.curv_thr)[0] + half) if len(dev) else np.array([], dtype=int)
 
-            # NMS simples ao longo da sequência
-            vals = dev[cand_idx - half] if len(cand_idx) else np.array([])
-            order = np.argsort(-vals) if len(vals) else []
-            taken = np.zeros(len(pts), dtype=bool)
-            kept_idxs = []
-            for oi in order:
-                i = cand_idx[oi]
-                if taken[max(0, i-self.nms_r):min(len(pts), i+self.nms_r+1)].any():
-                    continue
-                kept_idxs.append(i)
-                taken[i] = True
+            return np.array([
+                num_nodes, num_edges, density,
+                mean_degree, std_degree,
+                mean_length, std_length, entropy_length,
+                mean_angle, std_angle,
+                width, height, aspect_ratio, balance_x,
+                n_components,
+                avg_clustering, diameter, eccentricity_mean, betweenness_mean
+            ])
 
-            # garante extremos
-            if len(pts) > 0:
-                kept_idxs = [0] + sorted(kept_idxs) + [len(pts)-1]
-
-            seq = [(int(pts[i][0]), int(pts[i][1])) for i in kept_idxs]
-            # remove duplicatas consecutivas
-            seq_dedup = [seq[0]] if seq else []
-            for p in seq[1:]:
-                if p != seq_dedup[-1]:
-                    seq_dedup.append(p)
-            if len(seq_dedup) >= 2:
-                seqs.append(seq_dedup)
-
-        if return_sequences:
-            return seqs
-        # compat: lista achatada
-        flat = [p for s in seqs for p in s]
-        return flat
-
-    def create_graph_from_sequences(self, kp_sequences):
-        """
-        kp_sequences: List[List[(x,y)]] — uma lista de sequências (um stroke por contorno).
-        Cria arestas APENAS entre vizinhos dentro de cada sequência.
-        """
-        self.graph.clear()
-        node_idx = 0
-        for seq in kp_sequences:
-            if len(seq) < 2:
-                continue
-            # adiciona nós da sequência
-            idxs = []
-            for (x, y) in seq:
-                self.graph.add_node(node_idx, pos=(x, y))
-                idxs.append(node_idx)
-                node_idx += 1
-            # liga apenas vizinhos da própria sequência
-            for a, b in zip(idxs[:-1], idxs[1:]):
-                (x1, y1) = self.graph.nodes[a]["pos"]
-                (x2, y2) = self.graph.nodes[b]["pos"]
-                w = euclidean((x1, y1), (x2, y2))
-                self.graph.add_edge(a, b, weight=w)
-
-    def create_graph(self, keypoints):
-        """
-        Compatibilidade: se receber uma lista simples [(x,y)], trata como UMA sequência.
-        Preferir usar create_graph_from_sequences(...) no pipeline.
-        """
-        if not keypoints:
-            self.graph.clear()
-            return
-        if isinstance(keypoints[0], (list, tuple)) and len(keypoints) > 0 and isinstance(keypoints[0][0], (int, np.integer)):
-            # lista plana
-            self.create_graph_from_sequences([keypoints])
-        else:
-            # já é lista de sequências
-            self.create_graph_from_sequences(keypoints)
-
-    def draw_on_image(self, base_image, save_path=None, show=False):
-        if len(base_image.shape) == 2:
-            canvas = cv2.cvtColor(base_image, cv2.COLOR_GRAY2BGR)
-        else:
-            canvas = base_image.copy()
-
-        # arestas (vermelho)
-        for u, v, data in self.graph.edges(data=True):
-            x1, y1 = self.graph.nodes[u]["pos"]
-            x2, y2 = self.graph.nodes[v]["pos"]
-            cv2.line(canvas, (x1, y1), (x2, y2), (0, 0, 255), 1)
-
-        # nós (verde)
-        for _, data in self.graph.nodes(data=True):
-            x, y = data["pos"]
-            cv2.circle(canvas, (x, y), 2, (0, 255, 0), -1)
-
-        if save_path:
-            cv2.imwrite(save_path, canvas)
-
-        if show:
-            import matplotlib.pyplot as plt
-            plt.figure(figsize=(6, 4))
-            plt.imshow(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB))
-            plt.axis("off")
-            plt.tight_layout()
-            plt.show()
-        return canvas
+            
+        except Exception as e:
+            print(f"❌ Erro na extração de features: {e}")
+            return np.zeros(11)

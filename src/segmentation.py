@@ -16,7 +16,6 @@ class Segmentation:
         - Cresce região para cima/baixo enquanto PDF >= grow_alpha * média local
         - Adiciona limite máximo de crescimento para evitar loops infinitos
         """
-        print(f"    📐 Parâmetros segment_lines: max_growth={max_growth}, grow_alpha={grow_alpha}")
         
         ink = (255 - gray_image).astype(np.float64)
         proj = ink.sum(axis=1)
@@ -36,7 +35,6 @@ class Segmentation:
             if proj_s[y] >= thr_peak and proj_s[y] >= proj_s[y-1] and proj_s[y] >= proj_s[y+1]:
                 peaks.append(y)
 
-        print(f"    📍 Encontrados {len(peaks)} picos candidatos")
 
         used = np.zeros_like(proj_s, dtype=bool)
         boxes = []
@@ -75,7 +73,6 @@ class Segmentation:
             used[left:right+1] = True
             if (right - left + 1) >= min_h:
                 boxes.append((left, right+1))
-                print(f"      📦 Linha detectada: y=[{left}, {right+1}], altura={right+1-left}px")
 
         # funde sobreposições e ordena
         boxes.sort()
@@ -90,7 +87,6 @@ class Segmentation:
                 else:
                     merged.append(tb)
 
-        print(f"    ✅ Segmentação final: {len(merged)} linhas detectadas")
         
         # extrai imagens de linha do BINÁRIO corrigido
         line_images = [binary_image[t:b, :] for (t, b) in merged]

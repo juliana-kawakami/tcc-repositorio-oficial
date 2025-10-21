@@ -1,3 +1,4 @@
+import sys
 from sklearn.metrics import accuracy_score
 import numpy as np
 import os
@@ -73,22 +74,22 @@ def main() -> None:
             image_full_path = os.path.join(image_dir, image_path)
 
             # ===== PRÉ-PROCESSAMENTO =====
-            print("  🔄 1/4 - Pré-processamento...")
+            # print("  🔄 1/4 - Pré-processamento...")
             gray, binary = Preprocessing.preprocess_image(image_full_path)
             if binary is None:
                 print(f"  ❌ Falha no pré-processamento de {image_path}")
                 continue
 
-            print("  🔄 2/4 - Correção de inclinação...")
+            # print("  🔄 2/4 - Correção de inclinação...")
             gray_corr, bin_corr = Preprocessing.correct_skew(gray, binary)
 
-            print("  🔄 3/4 - Esqueletização...")
+            # print("  🔄 3/4 - Esqueletização...")
             skeleton = Preprocessing.skeletonize_image(bin_corr, save_step=True)
 
             # ===== SEGMENTAÇÃO =====
-            print("  🔄 4/4 - Segmentação...")
+            # print("  🔄 4/4 - Segmentação...")
             line_imgs, line_boxes = Segmentation.segment_lines(gray_corr, bin_corr)
-            print(f"  ✅ Segmentadas {len(line_imgs)} linhas")
+            # print(f"  ✅ Segmentadas {len(line_imgs)} linhas")
 
             if not line_imgs:
                 print(f"  ⚠️  Nenhuma linha detectada em {image_path}")
@@ -107,7 +108,7 @@ def main() -> None:
                         line_img, join_ratio=0.018, min_area=25
                     )
                     
-                    print(f"    📝 Linha {line_idx}: {len(word_imgs)} palavras detectadas")
+                    # print(f"    📝 Linha {line_idx}: {len(word_imgs)} palavras detectadas")
 
                     # Processar cada palavra
                     for word_idx, (wimg, bbox) in enumerate(zip(word_imgs, word_boxes_xyxy), 1):
@@ -121,8 +122,8 @@ def main() -> None:
                                 line_features_count += 1
                                 train_features_count += 1
                                 
-                                if word_idx <= 3:  # Log apenas das primeiras palavras
-                                    print(f"      📊 Palavra {word_idx}: {len(feature)} características")
+                                # if word_idx <= 3:  # Log apenas das primeiras palavras
+                                    # print(f"      📊 Palavra {word_idx}: {len(feature)} características")
                                 
                         except Exception as e:
                             print(f"      ❌ Erro extraindo características da palavra {word_idx}: {e}")
@@ -132,7 +133,7 @@ def main() -> None:
                     print(f"    ❌ Erro processando linha {line_idx}: {e}")
                     continue
 
-            print(f"  ✅ Extraídas {line_features_count} características da imagem")
+            # print(f"  ✅ Extraídas {line_features_count} características da imagem")
 
         except Exception as e:
             print(f"❌ ERRO crítico processando {image_path}:")
@@ -157,22 +158,22 @@ def main() -> None:
             image_full_path = os.path.join(image_dir, image_path)
 
             # ===== PRÉ-PROCESSAMENTO =====
-            print("  🔄 1/4 - Pré-processamento...")
+            # print("  🔄 1/4 - Pré-processamento...")
             gray, binary = Preprocessing.preprocess_image(image_full_path)
             if binary is None:
                 print(f"  ❌ Falha no pré-processamento de {image_path}")
                 continue
 
-            print("  🔄 2/4 - Correção de inclinação...")
+            # print("  🔄 2/4 - Correção de inclinação...")
             gray_corr, bin_corr = Preprocessing.correct_skew(gray, binary)
 
-            print("  🔄 3/4 - Esqueletização...")
+            # print("  🔄 3/4 - Esqueletização...")
             skeleton = Preprocessing.skeletonize_image(bin_corr, save_step=True)
 
             # ===== SEGMENTAÇÃO =====
-            print("  🔄 4/4 - Segmentação...")
+            # print("  🔄 4/4 - Segmentação...")
             line_imgs, line_boxes = Segmentation.segment_lines(gray_corr, bin_corr)
-            print(f"  ✅ Segmentadas {len(line_imgs)} linhas")
+            # print(f"  ✅ Segmentadas {len(line_imgs)} linhas")
 
             if not line_imgs:
                 print(f"  ⚠️  Nenhuma linha detectada em {image_path}")
@@ -191,7 +192,7 @@ def main() -> None:
                         line_img, join_ratio=0.018, min_area=25
                     )
                     
-                    print(f"    📝 Linha {line_idx}: {len(word_imgs)} palavras detectadas")
+                    # print(f"    📝 Linha {line_idx}: {len(word_imgs)} palavras detectadas")
 
                     # Processar cada palavra
                     for word_idx, (wimg, bbox) in enumerate(zip(word_imgs, word_boxes_xyxy), 1):
@@ -205,8 +206,8 @@ def main() -> None:
                                 line_features_count += 1
                                 test_features_count += 1
                                 
-                                if word_idx <= 3:  # Log apenas das primeiras palavras
-                                    print(f"      📊 Palavra {word_idx}: {len(feature)} características")
+                                # if word_idx <= 3:  # Log apenas das primeiras palavras
+                                    # print(f"      📊 Palavra {word_idx}: {len(feature)} características")
                                 
                         except Exception as e:
                             print(f"      ❌ Erro extraindo características da palavra {word_idx}: {e}")
@@ -257,60 +258,17 @@ def main() -> None:
         train_labels_array = np.array(labels)
         test_features_array = np.array(test_features)
         test_labels_array = np.array(test_labels)
-
-        print(f"📐 Formatos:")
-        print(f"   X_train: {train_features_array.shape}")
-        print(f"   y_train: {train_labels_array.shape}")
-        print(f"   X_test:  {test_features_array.shape}")
-        print(f"   y_test:  {test_labels_array.shape}")
-
-        # Verificar se há valores NaN ou infinitos
-        if np.any(np.isnan(train_features_array)) or np.any(np.isinf(train_features_array)):
-            print("⚠️  AVISO: Valores NaN ou infinitos detectados. Corrigindo...")
-            train_features_array = np.nan_to_num(train_features_array)
-            test_features_array = np.nan_to_num(test_features_array)
-
-        # Treinar classificador
-        print("🤖 Treinando classificadores...")
-        classifier = Classifier()
-        classifier.train(train_features_array, train_labels_array)
-
-        print("🔮 Fazendo previsões com todos os modelos...")
-        predictions = classifier.predict(test_features_array)
-
-        # Calcular acurácias para TODOS os modelos
-        accuracies = {}
-        for model_name, pred in predictions.items():
-            accuracy = accuracy_score(test_labels_array, pred)
-            accuracies[model_name] = accuracy
-
-        print("\n" + "=" * 60)
-        print("🎯 RESULTADOS COMPLETOS (FIEL AO ARTIGO)")
-        print("=" * 60)
-
-        # Modelos Individuais
-        print("\n📊 MODELOS INDIVIDUAIS:")
-        print(f"   Decision Tree:    {accuracies['decision_tree'] * 100:.2f}%")
-        print(f"   k-NN:             {accuracies['knn'] * 100:.2f}%") 
-        print(f"   SVM:              {accuracies['svm'] * 100:.2f}%")
-        print(f"   Naive Bayes:      {accuracies['naive_bayes'] * 100:.2f}%")
-
-        # Ensemble Methods
-        print("\n📊 MÉTODOS ENSEMBLE:")
-        print(f"   Random Forest:    {accuracies['random_forest'] * 100:.2f}%")
-        print(f"   AdaBoost:         {accuracies['adaboost'] * 100:.2f}%")
-        print(f"   Stacking:         {accuracies['stacking'] * 100:.2f}%")
-        print(f"   Hard Voting:      {accuracies['hard_voting'] * 100:.2f}%")
-
-        # Encontrar melhor modelo
-        best_model = max(accuracies, key=accuracies.get)
-        print(f"\n🏆 MELHOR MODELO: {best_model} ({accuracies[best_model] * 100:.2f}%)")
         
-        # Estatísticas adicionais
-        total_time = time.time() - start_time
-        print(f"\n⏰ Tempo total de execução: {total_time:.2f} segundos")
-        print(f"📊 Total de características processadas: {train_features_count + test_features_count}")
-        print(f"🏁 Processamento concluído com sucesso!")
+        np.savez_compressed(
+        'dados_processados.npz',
+        train_features=train_features_array,
+        train_labels=train_labels_array,
+        test_features=test_features_array,
+        test_labels=test_labels_array
+        )
+
+        print("📦 Dados salvos com sucesso!")
+        sys.exit(0)
 
     except Exception as e:
         print(f"❌ ERRO durante a classificação:")
